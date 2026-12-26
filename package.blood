@@ -1,0 +1,5 @@
+Package {
+    name: "hazarda_en_blood"
+    version: "0.1.0"
+    entry: "hazarda_en_blood.main"
+}

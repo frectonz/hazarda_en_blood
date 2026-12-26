@@ -1,0 +1,164 @@
+namespace hazarda_en_blood
+
+fn println(line: str)
+needs { std.sys.Stdio }
+fails { std.sys.IoError }
+{
+    std.sys.Stdio.write_out("$line\n")?
+}
+
+fn rand_between(low: u64, high: u64) -> u64
+needs { std.sys.Random }
+fails { std.os.Errno }
+{
+    let bound = std.rand.Bound((high - low) + 1)
+    low + std.rand.below(bound)?
+}
+
+@derive(Eq, Show)
+struct Game {
+    secret: u64
+    tries: u64 = 0
+
+    low: u64
+    high: u64
+}
+
+struct InvalidRange {
+    low: u64
+    high: u64
+}
+
+fn Game.new(low: u64, high: u64) -> Game
+needs { std.sys.Random }
+fails { std.os.Errno, InvalidRange }
+{
+    if low > high {
+        fail InvalidRange { low, high }
+    }
+
+    Game {
+        secret: rand_between(low, high)?,
+
+        low,
+        high
+    }
+}
+
+enum Input {
+    Quit
+    Guess(u64)
+}
+
+fn Game.input(game: Game, prompt: str) -> Input
+needs { std.sys.Stdio }
+fails { std.sys.IoError }
+{
+    loop {
+        std.sys.Stdio.write_out("$prompt ")?
+
+        let buffer = std.bytes.Bytes.new()
+        let read = std.sys.Stdio.read_in(mut buffer)?
+
+        if read == 0 {
+            println("")?
+            return .Quit
+        }
+
+        try {
+            let text = buffer.to_str()?.trim()
+
+            if text == "q" {
+                return .Quit
+            }
+
+            if text == "" {
+                continue
+            }
+
+            let number = std.num.parse_u64(text)?
+
+            if number >= game.low && number <= game.high {
+                return .Guess(number)
+            }
+
+            println("That number is not between ${game.low} and ${game.high}.")?
+        } catch {
+            std.Overflow { .. } => println("That number is too big.")?
+            std.Malformed { .. } => println("That's not a number.")?
+            _ => ?
+        }
+    }
+}
+
+fn Game.run(mut game: Game)
+needs { std.sys.Stdio }
+fails { std.sys.IoError }
+{
+    println("Guess a number between ${game.low} and ${game.high}.")?
+
+    loop {
+        let guess = game.input("What is it?")?
+
+        match guess {
+            .Quit => {
+                println("Bye! It was ${game.secret}.")?
+                return
+            }
+
+            .Guess(number) => {
+                game.tries += 1
+
+                match number.cmp(game.secret) {
+                    .Less => println("Try a higher number.")?
+                    .Greater => println("Try a lower number.")?
+                    .Equal => {
+                        println("You got it in ${game.tries} tries!")?
+                        return
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn env_u64(name: str, default: u64) -> u64
+needs { std.sys.Env, std.sys.Stdio }
+fails { std.sys.IoError }
+{
+    let text = std.sys.Env.var(name) ?? return default
+
+    try { std.num.parse_u64(text)? } catch {
+        std.Overflow { .. } => {
+            println("$name is too big, using $default.")?
+            default
+        }
+        std.Malformed { .. } => {
+            println("$name is not a number, using $default.")?
+            default
+        }
+    }
+}
+
+fn main() -> u8
+needs { std.sys.Stdio, std.sys.Random, std.sys.Env }
+{
+    try {
+        let low = env_u64("HAZARDA_LOW", 0)?
+        let high = env_u64("HAZARDA_HIGH", 100)?
+
+        let game = Game.new(low, high)?
+        game.run()?
+
+        return 0
+    } catch {
+        InvalidRange { low, high } => {
+            std.sys.Stdio.eprintln("The low limit ($low) can't be bigger than the high limit ($high).")
+        }
+        std.os.Errno { .. } => std.sys.Stdio.eprintln("Couldn't pick a random number.")
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("Couldn't read your input or print to the screen.")
+    }
+
+    1
+}
+
